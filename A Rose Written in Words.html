@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A rose written in words</title>
+<meta name="claude:search" content="An animated 3D rose made of thousands of tiny lines of text in dozens of languages. Scattered text gathers into a bud, the rose blooms, and the camera dives into the petals. Pink writing on black, orbit with mouse or touch, custom text supported. Built with Three.js.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--ink:#ffd3ee;--pink:#ff7ac8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:#030103;color:var(--ink);font-family:Georgia,'Times New Roman',serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hud{position:fixed;left:16px;top:calc(14px + env(safe-area-inset-top,0px));pointer-events:none}
+#count{font:600 44px/1 Georgia,serif;letter-spacing:.01em}
+#sub{font-size:14px;opacity:.75;margin-top:4px}
+#log{position:fixed;left:12px;bottom:calc(70px + env(safe-area-inset-bottom,0px));width:min(320px,calc(100% - 24px));background:rgba(60,8,36,.55);border:1px solid rgba(255,122,200,.25);border-radius:6px;padding:8px 10px;font:11px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#f08ac4;pointer-events:none;min-height:6em;white-space:nowrap;overflow:hidden}
+#ui{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;justify-content:center}
+#ui input{flex:1 1 200px;max-width:380px;padding:10px 12px;background:rgba(0,0,0,.55);border:1px solid rgba(255,122,200,.4);color:var(--ink);font:italic 16px Georgia,serif;border-radius:6px}
+#ui button{padding:10px 14px;background:var(--pink);color:#2a0620;border:0;border-radius:6px;font:16px Georgia,serif;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="count">0</div><div id="sub"></div></div>
+<div id="log" aria-hidden="true"></div>
+<div id="ui">
+  <input id="txt" type="text" placeholder="Your own words (empty = 40 languages)" aria-label="Text written on the petals">
+  <button id="go">Write &amp; replay</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const P=[["English","I love you"],["Hindi","मैं तुमसे प्यार करता हूँ"],["French","Je t’aime"],["German","Ich liebe dich"],["Spanish","Te quiero"],["Italian","Ti amo"],["Portuguese","Eu te amo"],["Japanese","愛してる"],["Korean","사랑해"],["Chinese","我爱你"],["Arabic","أحبك"],["Russian","Я тебя люблю"],["Greek","Σ’ αγαπώ"],["Thai","ฉันรักเธอ"],["Turkish","Seni seviyorum"],["Dutch","Ik hou van je"],["Swedish","Jag älskar dig"],["Polish","Kocham cię"],["Hebrew","אני אוהב אותך"],["Bengali","আমি তোমাকে ভালোবাসি"],["Tamil","நான் உன்னை காதலிக்கிறேன்"],["Swahili","Nakupenda"],["Vietnamese","Anh yêu em"],["Indonesian","Aku cinta kamu"],["Filipino","Mahal kita"],["Hawaiian","Aloha au iā ʻoe"],["Irish","Tá grá agam duit"],["Welsh","Dw i’n dy garu di"],["Finnish","Rakastan sinua"],["Danish","Jeg elsker dig"],["Czech","Miluji tě"],["Hungarian","Szeretlek"],["Romanian","Te iubesc"],["Ukrainian","Я тебе кохаю"],["Persian","دوستت دارم"],["Urdu","مجھے تم سے محبت ہے"],["Nepali","म तिमीलाई माया गर्छु"],["Telugu","నేను నిన్ను ప్రేమిస్తున్నాను"],["Latin","Te amo"],["Esperanto","Mi amas vin"]];
+let custom='';
+const phr=()=>custom?[["custom",custom]]:P;
+const $=id=>document.getElementById(id);
+const lerp=(a,b,t)=>a+(b-a)*t, cl=x=>Math.max(0,Math.min(1,x)), sm=x=>{x=cl(x);return x*x*(3-2*x)};
+const R=Math.random;
+
+const renderer=new THREE.WebGLRenderer({canvas:$('c'),antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setClearColor(0x030103);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(40,1,.05,100);
+const controls=new THREE.OrbitControls(camera,$('c'));
+controls.enableDamping=true;controls.minDistance=.7;controls.maxDistance=10;controls.autoRotate=true;controls.autoRotateSpeed=1.2;
+scene.add(new THREE.HemisphereLight(0xffd0ea,0x200618,.9));
+const key=new THREE.DirectionalLight(0xffffff,.8);key.position.set(3,5,4);scene.add(key);
+const rose=new THREE.Group();scene.add(rose);
+let petals=[],sprites=[],mats=[],smats=[],t0=0,auto=true;
+
+function patch(W,L,k,curl){
+  const S=14,pos=[],uv=[],idx=[];
+  for(let j=0;j<=S;j++)for(let i=0;i<=S;i++){const u=i/S,v=j/S,x=(u-.5)*W;pos.push(x,v*L,-k*x*x+curl*v*v*L);uv.push(u,v);}
+  for(let j=0;j<S;j++)for(let i=0;i<S;i++){const a=j*(S+1)+i,c=a+S+1;idx.push(a,a+1,c,a+1,c+1,c);}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  g.setIndex(idx);g.computeVertexNormals();return g;
+}
+
+function tex(t,leaf,seed){
+  const ph=phr(),s=384,c=document.createElement('canvas');c.width=c.height=s;
+  const x=c.getContext('2d'),k=s/256;
+  x.save();x.scale(k,k);x.beginPath();
+  if(leaf){x.moveTo(128,254);x.bezierCurveTo(10,180,20,70,128,2);x.bezierCurveTo(236,70,246,180,128,254);}
+  else{x.moveTo(128,252);x.bezierCurveTo(30,205,0,80,60,26);x.bezierCurveTo(100,-4,156,-4,196,26);x.bezierCurveTo(256,80,226,205,128,252);}
+  x.restore();
+  x.fillStyle=leaf?'#07200e':'#240518';x.fill();x.save();x.clip();
+  const cols=leaf?['#4fbf6a','#2f9a4f','#7be08f']:['#ff7ac8','#ff9bd5','#e04aa8','#ffc2e6'];
+  x.font='10px "Noto Sans",Arial,sans-serif';x.textBaseline='top';
+  let n=seed*7;
+  for(let y=0;y<s;y+=12){
+    let px=-R()*60;
+    while(px<s){
+      const w=ph[n++%ph.length][1]+'  ';
+      x.fillStyle=cols[(R()*cols.length)|0];x.globalAlpha=.55+R()*.45;
+      x.fillText(w,px,y);px+=x.measureText(w).width;
+    }
+  }
+  x.restore();
+  const T=new THREE.CanvasTexture(c);T.anisotropy=4;return T;
+}
+
+function lineTex(){
+  const ph=phr(),c=document.createElement('canvas');c.width=256;c.height=20;
+  const x=c.getContext('2d');x.font='14px "Noto Sans",Arial,sans-serif';x.textBaseline='middle';
+  let px=0;x.fillStyle=['#ff7ac8','#ff9bd5','#7be08f'][(R()*3)|0];
+  while(px<256){const w=ph[(R()*ph.length)|0][1]+'  ';x.fillText(w,px,10);px+=x.measureText(w).width;}
+  return new THREE.CanvasTexture(c);
+}
+
+function mk(geo,T,emis){
+  const m=new THREE.MeshStandardMaterial({map:T,emissiveMap:T,emissive:0xffffff,emissiveIntensity:emis,side:THREE.DoubleSide,transparent:true,opacity:0,alphaTest:.02,roughness:.7});
+  mats.push(m);return new THREE.Mesh(geo,m);
+}
+
+function bloom(b){
+  for(const p of petals){const bb=cl(b*1.5-(1-p.t)*.5);p.mesh.rotation.x=lerp(p.tc,p.to,sm(bb));}
+}
+
+function build(){
+  while(rose.children.length){const g=rose.children.pop();g.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.map&&o.material.map.dispose();o.material.dispose();}});}
+  sprites.forEach(s=>scene.remove(s));smats.forEach(m=>{m.map.dispose();m.dispose();});
+  petals=[];sprites=[];mats=[];smats=[];
+  const N=30;
+  for(let i=0;i<N;i++){
+    const t=i/(N-1),L=lerp(.55,1.45,Math.pow(t,.8)),W=lerp(.5,1.35,t);
+    const m=mk(patch(W,L,lerp(2.6,.9,t),lerp(0,.35,t*t)),tex(t,false,i),.55);
+    m.position.set(0,lerp(.05,-.15,t),lerp(.02,.22,t));
+    const h=new THREE.Group();h.rotation.y=i*2.39996;h.add(m);rose.add(h);
+    petals.push({mesh:m,t,tc:lerp(-.1,.06,t),to:lerp(.04,1.25,Math.pow(t,1.1))});
+  }
+  const green=new THREE.MeshStandardMaterial({color:0x1f7a3a,emissive:0x0a3a1a,roughness:.8,transparent:true,opacity:0});mats.push(green);
+  const cup=new THREE.Mesh(new THREE.SphereGeometry(.34,24,16),green);cup.scale.y=.7;cup.position.y=-.3;rose.add(cup);
+  const stem=new THREE.Mesh(new THREE.CylinderGeometry(.045,.065,3,12),green);stem.position.y=-1.8;rose.add(stem);
+  [[-1.4,.6,1.05],[-1.9,3.9,1.05]].forEach(([y,a,tl])=>{
+    const m=mk(patch(.7,1.1,1.5,-.2),tex(0,true,3),.8);m.position.y=y;m.rotation.x=tl;
+    const h=new THREE.Group();h.rotation.y=a;h.add(m);rose.add(h);
+  });
+  bloom(0);rose.updateMatrixWorld(true);
+  const lt=[...Array(10)].map(()=>lineTex());
+  lt.forEach(T=>smats.push(new THREE.SpriteMaterial({map:T,transparent:true,depthWrite:false,opacity:0})));
+  for(let i=0;i<520;i++){
+    const s=new THREE.Sprite(smats[i%10]);s.scale.set(.9,.07,1);
+    const p=petals[Math.floor(N*Math.sqrt(R()))].mesh,a=p.geometry.attributes.position,v=(R()*a.count)|0;
+    s.userData={to:new THREE.Vector3(a.getX(v),a.getY(v),a.getZ(v)).applyMatrix4(p.matrixWorld),
+      from:new THREE.Vector3((R()-.5)*9,(R()-.5)*7,(R()-.5)*5),d:R()*2.2};
+    s.position.copy(s.userData.from);scene.add(s);sprites.push(s);
+  }
+  const n=custom?`“${custom}”`:'“I love you”';
+  $('sub').textContent=custom?`times ${n}`:`times ${n} · ${P.length} languages`;
+  t0=performance.now();auto=true;
+}
+
+function camPath(t){
+  const m=sm((t-9)/2)-sm((t-13)/2.5),r=lerp(5.4,1.5,m),h=lerp(1.4,1,m),ty=lerp(.1,.45,m),a=t*.45;
+  camera.position.set(Math.sin(a)*r,h,Math.cos(a)*r);controls.target.set(0,ty,0);camera.lookAt(0,ty,0);
+}
+
+function frame(){
+  requestAnimationFrame(frame);
+  const t=(performance.now()-t0)/1000,p=sm(t/6);
+  $('count').textContent=Math.floor(22000*p).toLocaleString('en-US');
+  const ph=phr(),n=Math.floor(p*ph.length),lines=[];
+  for(let i=Math.max(0,n-5);i<n;i++)lines.push(`${i+1}  ['${ph[i][0]}', '${ph[i][1]}']`);
+  $('log').textContent=lines.join('\n');$('log').style.whiteSpace='pre';
+  const f=sm((t-4)/1.2);
+  for(const s of sprites){const u=s.userData,g=cl((t-u.d)/2.2),e=1-Math.pow(1-g,3);s.position.lerpVectors(u.from,u.to,e);}
+  smats.forEach(m=>m.opacity=Math.min(1,t*2)*(1-f));
+  mats.forEach(m=>m.opacity=f);
+  bloom(sm((t-5)/4));
+  if(auto&&t<16)camPath(t);else{auto=false;controls.update();}
+  renderer.render(scene,camera);
+}
+$('c').addEventListener('pointerdown',()=>{auto=false;});
+function resize(){renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+$('go').onclick=()=>{custom=$('txt').value.trim();build();};
+$('txt').addEventListener('keydown',e=>{if(e.key==='Enter')$('go').click();});
+build();frame();
+</script>
+</body>
+</html>
